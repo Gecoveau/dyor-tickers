@@ -1,10 +1,10 @@
 # DYOR Tickers
 
-[![Elgato Marketplace](https://img.shields.io/badge/Elgato%20Marketplace-coming%20soon-8A2BE2?logo=elgato&logoColor=white)](https://marketplace.elgato.com/)
-[![Plugin version](https://img.shields.io/github/package-json/v/Gecoveau/dyor-tickers?label=plugin&color=1E90FF)](https://github.com/Gecoveau/dyor-tickers/releases)
-[![License: MIT](https://img.shields.io/github/license/Gecoveau/dyor-tickers?color=success)](LICENSE)
-[![Stream Deck 6.5+](https://img.shields.io/badge/Stream%20Deck-6.5%2B-2A2A2A?logo=elgato&logoColor=white)](https://www.elgato.com/stream-deck)
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00?logo=buymeacoffee&logoColor=black)](https://www.buymeacoffee.com/gecoveau)
+[![Elgato Marketplace](assets/buttons/marketplace.svg)](https://marketplace.elgato.com/)
+[![Plugin version 0.1.0](assets/buttons/version.svg)](com.skizd.deckedstream.sdPlugin/manifest.json)
+[![MIT license](assets/buttons/license.svg)](LICENSE)
+[![Stream Deck 6.9+](assets/buttons/stream-deck.svg)](https://www.elgato.com/stream-deck)
+[![Buy me a coffee](assets/buttons/coffee.svg)](https://www.buymeacoffee.com/gecoveau)
 
 A Stream Deck plugin that shows **live stock and crypto prices** on your keys.
 Type a ticker, flip the stock/crypto switch — the tile draws the price and the
