@@ -1,22 +1,24 @@
+export type AssetType = "stock" | "crypto";
+
 /** Per-action settings, stored by the property inspector. */
 export type TickerSettings = {
-  /** Symbol to look up, e.g. "AAPL" or "bitcoin". */
+  /** Symbol to look up, e.g. "AAPL", "bitcoin" or "BTC". */
   ticker?: string;
   /** Which market the ticker belongs to. */
-  assetType?: "stock" | "crypto";
+  assetType?: AssetType;
   /** Optional label to show instead of the resolved symbol, e.g. "GOLD". */
   displayName?: string;
   /** Fiat currency for the displayed price. */
   currency?: string;
   /** Seconds between refreshes (stored as a string by the text field). */
   refresh?: number | string;
-  /** Draw a 24h sparkline (and shrink the text to fit). */
+  /** Draw a mini chart (and shrink the text to fit). */
   sparkline?: boolean;
   /** Show the asset's logo next to the ticker. */
   showLogo?: boolean;
-  /** Price at/above which a fireworks reaction fires. */
+  /** Price that sets off fireworks when crossed upwards. */
   highLevel?: number | string;
-  /** Price at/below which a nuke reaction fires. */
+  /** Price that sets off a nuke when crossed downwards. */
   lowLevel?: number | string;
 };
 
@@ -29,8 +31,18 @@ export type Quote = {
   symbol: string;
   /** Currency the price is quoted in, lowercased (e.g. "usd"). */
   currency: string;
-  /** Recent price points for the sparkline (oldest → newest), when requested. */
-  history?: number[];
+  /** Price points for the mini chart, oldest → newest. May be empty. */
+  history: number[];
   /** URL of the asset's logo, if a source is available. */
   logoUrl?: string;
+};
+
+/** One suggestion in the property inspector ticker search. */
+export type SearchResult = {
+  /** Value saved as the ticker. */
+  id: string;
+  symbol: string;
+  name: string;
+  /** Exchange for stocks, market-cap rank for coins. */
+  detail: string;
 };

@@ -3,3 +3,4 @@ com.skizd.deckedstream.sdPlugin/bin/
 *.streamDeckPlugin
 .DS_Store
 logs/
+.test-build/

@@ -1,103 +1,85 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <title>DYOR Tickers</title>
+    <link rel="stylesheet" href="ticker.css" />
     <script src="https://sdpi-components.dev/releases/v4/sdpi-components.js"></script>
   </head>
   <body>
     <sdpi-item label="Type">
-      <sdpi-select setting="assetType" default="stock">
+      <sdpi-select id="type" setting="assetType" default="stock">
         <option value="stock">Stock</option>
         <option value="crypto">Crypto</option>
       </sdpi-select>
     </sdpi-item>
 
     <sdpi-item label="Ticker">
-      <sdpi-textfield
-        setting="ticker"
-        placeholder="e.g. AAPL (stock) or bitcoin (crypto id)"
-        required>
-      </sdpi-textfield>
+      <div class="search">
+        <input
+          id="ticker"
+          type="text"
+          role="combobox"
+          aria-label="Ticker"
+          aria-expanded="false"
+          aria-controls="results"
+          autocomplete="off"
+          spellcheck="false" />
+        <ul id="results" role="listbox" hidden></ul>
+        <div id="hint" class="hint" aria-live="polite" hidden></div>
+      </div>
     </sdpi-item>
 
     <sdpi-item label="Display as">
-      <sdpi-textfield
-        setting="displayName"
-        placeholder="Optional label, e.g. GOLD">
-      </sdpi-textfield>
+      <sdpi-textfield setting="displayName" placeholder="Optional, e.g. GOLD"></sdpi-textfield>
     </sdpi-item>
 
-    <sdpi-item label="Currency (crypto)">
-      <sdpi-select setting="currency" default="usd">
-        <option value="usd">USD $</option>
-        <option value="eur">EUR €</option>
-        <option value="gbp">GBP £</option>
-        <option value="jpy">JPY ¥</option>
-        <option value="aud">AUD $</option>
-        <option value="cad">CAD $</option>
-      </sdpi-select>
-    </sdpi-item>
+    <div id="currency" hidden>
+      <sdpi-item label="Currency">
+        <sdpi-select setting="currency" default="usd">
+          <option value="usd">USD $</option>
+          <option value="eur">EUR €</option>
+          <option value="gbp">GBP £</option>
+          <option value="jpy">JPY ¥</option>
+          <option value="aud">AUD $</option>
+          <option value="cad">CAD $</option>
+        </sdpi-select>
+      </sdpi-item>
+    </div>
 
-    <sdpi-item label="Refresh · 15–300s">
+    <sdpi-item label="Refresh (sec)">
       <sdpi-textfield
         setting="refresh"
-        pattern="[0-9]{1,3}"
-        placeholder="60"
+        pattern="1[5-9]|[2-9][0-9]|[12][0-9][0-9]|300"
+        placeholder="60 (from 15 to 300)"
         maxlength="3">
       </sdpi-textfield>
     </sdpi-item>
 
-    <sdpi-item label="Asset logo">
-      <sdpi-checkbox setting="showLogo" label="Show logo"></sdpi-checkbox>
+    <sdpi-item label="Show">
+      <sdpi-checkbox setting="showLogo" label="Logo"></sdpi-checkbox>
+      <sdpi-checkbox setting="sparkline" label="Mini chart"></sdpi-checkbox>
     </sdpi-item>
 
-    <sdpi-item label="24h sparkline">
-      <sdpi-checkbox setting="sparkline" label="Show mini chart"></sdpi-checkbox>
-    </sdpi-item>
-
-    <hr />
-
-    <sdpi-item label="Alert high 🎆">
+    <sdpi-item label="Alert above 🎆">
       <sdpi-textfield setting="highLevel" placeholder="Price, e.g. 250"></sdpi-textfield>
     </sdpi-item>
 
-    <sdpi-item label="Alert low 💥">
+    <sdpi-item label="Alert below 💥">
       <sdpi-textfield setting="lowLevel" placeholder="Price, e.g. 180"></sdpi-textfield>
     </sdpi-item>
 
-    <details style="margin-top: 12px;">
-      <summary style="cursor: pointer; font-weight: 600; font-size: 13px; padding: 4px 0;">How to fill this in</summary>
-      <div style="font-size: 12.5px; line-height: 1.6; color: #e6e6e6; margin: 6px 0 4px;">
-        <p style="margin: 0 0 10px;">No API keys needed — prices are free &amp; public. Tap a key to refresh instantly.</p>
-
-        <p style="margin: 0 0 8px;">
-          <b style="color:#fff;">Stock</b> — exchange symbol like
-          <code>AAPL</code>, <code>MSFT</code>, <code>SPY</code>.
-        </p>
-        <p style="margin: 0 0 8px;">
-          <b style="color:#fff;">Crypto</b> — CoinGecko <i>id</i> (not the symbol) like
-          <code>bitcoin</code>, <code>ethereum</code>, <code>solana</code>.
-          <a href="https://www.coingecko.com/" target="_blank" style="color:#2fd0d6;">Find ids ↗</a>
-        </p>
-        <p style="margin: 0 0 8px;">
-          <b style="color:#fff;">Display as</b> — optional label shown instead of the symbol.
-        </p>
-        <p style="margin: 0;">
-          <b style="color:#fff;">Alerts</b> — 🎆 fires at/above the high, 💥 at/below the low
-          (once per hour each).
-        </p>
-      </div>
+    <details>
+      <summary>Tips</summary>
+      <ul>
+        <li>Search by name or symbol, then pick a match.</li>
+        <li>Press the key to refresh right away.</li>
+        <li>The dashed chart line marks where the % change is measured from.</li>
+        <li>Alerts play when the price crosses your level, at most once an hour.</li>
+        <li>A grey tile means the price is out of date.</li>
+      </ul>
     </details>
 
-    <style>
-      code {
-        background: rgba(255, 255, 255, 0.12);
-        border-radius: 3px;
-        padding: 1px 5px;
-        font-family: Consolas, monospace;
-        color: #fff;
-      }
-    </style>
+    <script src="ticker.js"></script>
   </body>
 </html>

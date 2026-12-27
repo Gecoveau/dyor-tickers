@@ -16,25 +16,47 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
   gbp: "£",
   jpy: "¥",
   aud: "A$",
-  cad: "C$"
+  cad: "C$",
+  nzd: "NZ$",
+  hkd: "HK$",
+  sgd: "S$",
+  cny: "¥",
+  inr: "₹",
+  krw: "₩",
+  ils: "₪"
 };
+const WHOLE_UNITS = new Set(["jpy", "krw"]);
 
-function formatPrice(price: number, currency: string): string {
-  const symbol = CURRENCY_SYMBOLS[currency.toLowerCase()] ?? "";
-  // Show more decimals for sub-dollar coins so small prices stay readable.
-  const decimals = price >= 1000 ? 0 : price >= 1 ? 2 : price >= 0.01 ? 4 : 6;
+export function formatPrice(price: number, currency: string): string {
+  // Tiny coins get four significant digits so small moves stay visible.
+  const decimals =
+    price >= 1000 || (WHOLE_UNITS.has(currency) && price >= 100)
+      ? 0
+      : price >= 1
+        ? 2
+        : price >= 0.01
+          ? 4
+          : Math.min(12, 3 - Math.floor(Math.log10(price || 1)));
   const value = price.toLocaleString("en-US", {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals
   });
-  return `${symbol}${value}`;
+  return `${CURRENCY_SYMBOLS[currency] ?? ""}${value}`;
 }
 
-/** Rough per-character advance (in em) for bold Arial, for width fitting. */
+/** "12m", "3h" or "2d". */
+export function formatAge(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 60) return `${minutes}m`;
+  return minutes < 48 * 60 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;
+}
+
+/** Rough per-character advance (in em) for bold sans-serif, for width fitting. */
 function charEm(c: string): number {
-  if (c === "." || c === ",") return 0.28;
-  if (c === " ") return 0.3;
-  if (/[0-9$€£¥]/.test(c)) return 0.56;
+  // Slightly generous: the font Stream Deck picks varies by machine.
+  if (/[.,\s|!'il:-]/.test(c)) return 0.32;
+  if (/[MWmw@%]/.test(c)) return 0.95;
+  if (/[A-Z]/.test(c)) return 0.72;
   return 0.62;
 }
 function measureEm(text: string): number {
@@ -58,6 +80,8 @@ function svgToDataUri(svg: string): string {
   return `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}`;
 }
 
+const MAX_POINTS = 80;
+
 /**
  * Sparkline with a dashed baseline at `baseline` (the reference price the % is
  * measured from) so up/down is obvious. Line is colored by direction.
@@ -71,7 +95,10 @@ function sparkline(
   w: number,
   h: number
 ): string {
-  const pts = history.length > 120 ? history.slice(-120) : history;
+  // Thin long series evenly, keeping the full time span and the latest price.
+  const last = history.length - 1;
+  const count = Math.min(history.length, MAX_POINTS);
+  const pts = Array.from({ length: count }, (_, i) => history[Math.round((i * last) / (count - 1))]);
   // Include the baseline in the scale so it's always visible.
   const scaleVals = baseline !== null ? [...pts, baseline] : pts;
   let min = Math.min(...scaleVals);
@@ -93,21 +120,31 @@ function sparkline(
   return `${base}<polyline points="${poly}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>`;
 }
 
-type RenderOpts = { sparkline?: boolean; logo?: string | null };
+type RenderOpts = {
+  sparkline?: boolean;
+  logo?: string | null;
+  /** Age in ms of an out-of-date quote; draws it greyed out with its age. */
+  staleFor?: number;
+};
 
 /** Build a 144x144 SVG data URI for a live quote. */
-export function renderQuote(label: string, quote: Quote, currency: string, opts: RenderOpts = {}): string {
+export function renderQuote(label: string, quote: Quote, opts: RenderOpts = {}): string {
+  const stale = opts.staleFor !== undefined;
   const hasChange = quote.changePct !== null;
+  const live = hasChange && !stale;
   const up = (quote.changePct ?? 0) >= 0;
-  const accent = !hasChange ? NEUTRAL : up ? UP : DOWN;
-  const arrow = !hasChange ? "" : up ? "▲" : "▼";
-  const changeText = !hasChange ? "" : `${arrow} ${Math.abs(quote.changePct as number).toFixed(2)}%`;
+  const accent = !live ? NEUTRAL : up ? UP : DOWN;
+  const changeText = stale
+    ? `${formatAge(opts.staleFor as number)} old`
+    : hasChange
+      ? `${up ? "▲" : "▼"} ${Math.abs(quote.changePct as number).toFixed(2)}%`
+      : "";
 
-  const fadeColor = !hasChange ? NEUTRAL : up ? FADE_UP : FADE_DOWN;
-  const showSpark = !!opts.sparkline && !!quote.history && quote.history.length >= 2;
+  const fadeColor = up ? FADE_UP : FADE_DOWN;
+  const showSpark = !!opts.sparkline && quote.history.length >= 2;
 
   // Longer, deeper gradient in the direction color.
-  const fade = !hasChange
+  const fade = !live
     ? ""
     : `<defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="${fadeColor}" stop-opacity="0"/>
@@ -121,7 +158,7 @@ export function renderQuote(label: string, quote: Quote, currency: string, opts:
     : { sym: { y: 44, s: 29 }, price: { y: 87, s: 32 }, chg: { y: 121, s: 24 } };
 
   // Shrink the price to fit the tile width (e.g. 6-figure prices).
-  const priceStr = formatPrice(quote.price, currency);
+  const priceStr = formatPrice(quote.price, quote.currency);
   const priceSize = fitFont(priceStr, 132, L.price.s, showSpark ? 17 : 20);
 
   // Baseline = the reference price the % change is measured from, so the
@@ -133,25 +170,26 @@ export function renderQuote(label: string, quote: Quote, currency: string, opts:
         ? quote.price
         : null;
   const spark = showSpark
-    ? sparkline(quote.history as number[], baseline, accent, 10, 108, 124, 30)
+    ? sparkline(quote.history, baseline, accent, 10, 108, 124, 30)
     : "";
 
   // Symbol row: when a logo is shown, center "symbol + logo" as a group and
   // vertically align the logo to the middle of the text (not its baseline).
   const symbolRow = (() => {
-    const s = L.sym.s;
-    if (!opts.logo) {
-      return `<text x="72" y="${L.sym.y}" font-family="Arial, sans-serif" font-size="${s}" font-weight="700" fill="#f2f2f7" text-anchor="middle">${escapeXml(label)}</text>`;
-    }
     const logoSize = showSpark ? 20 : 22;
-    const gap = 12;
-    const textW = Math.min(96, label.length * 0.7 * s); // rough bold-Arial advance
-    const groupW = textW + gap + logoSize;
-    const left = Math.max(6, 72 - groupW / 2);
-    const logoX = left + textW + gap;
-    const logoY = L.sym.y - 0.34 * s - logoSize / 2; // ~visual middle of the text
-    return `<text x="${left.toFixed(1)}" y="${L.sym.y}" font-family="Arial, sans-serif" font-size="${s}" font-weight="700" fill="#f2f2f7" text-anchor="start">${escapeXml(label)}</text>
-  <image href="${opts.logo}" x="${logoX.toFixed(1)}" y="${logoY.toFixed(1)}" width="${logoSize}" height="${logoSize}" preserveAspectRatio="xMidYMid meet"/>`;
+    const gap = 10;
+    const room = opts.logo ? 132 - gap - logoSize : 132;
+    const s = fitFont(label, room, L.sym.s, 13);
+    const text = (x: number, anchor: string) =>
+      `<text x="${x.toFixed(1)}" y="${L.sym.y}" font-family="Arial, sans-serif" font-size="${s.toFixed(1)}" font-weight="700" fill="#f2f2f7" text-anchor="${anchor}">${escapeXml(label)}</text>`;
+    if (!opts.logo) {
+      return text(72, "middle");
+    }
+    const textW = Math.min(room, measureEm(label) * s);
+    const left = 72 - (textW + gap + logoSize) / 2;
+    const logoY = L.sym.y - 0.36 * s - logoSize / 2; // middle of the capitals
+    return `${text(left, "start")}
+  <image href="${opts.logo}" x="${(left + textW + gap).toFixed(1)}" y="${logoY.toFixed(1)}" width="${logoSize}" height="${logoSize}" preserveAspectRatio="xMidYMid meet"/>`;
   })();
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144">
@@ -170,8 +208,8 @@ export function renderQuote(label: string, quote: Quote, currency: string, opts:
 export function renderMessage(title: string, subtitle: string): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144">
   <rect width="144" height="144" fill="${BG}"/>
-  <text x="72" y="66" font-family="Arial, sans-serif" font-size="22" font-weight="700" fill="#ffd60a" text-anchor="middle">${escapeXml(title)}</text>
-  <text x="72" y="96" font-family="Arial, sans-serif" font-size="15" fill="#c7c7cc" text-anchor="middle">${escapeXml(subtitle)}</text>
+  <text x="72" y="66" font-family="Arial, sans-serif" font-size="${fitFont(title, 132, 22, 13).toFixed(1)}" font-weight="700" fill="#ffd60a" text-anchor="middle">${escapeXml(title)}</text>
+  <text x="72" y="96" font-family="Arial, sans-serif" font-size="${fitFont(subtitle, 132, 17, 10).toFixed(1)}" fill="#c7c7cc" text-anchor="middle">${escapeXml(subtitle)}</text>
 </svg>`;
   return svgToDataUri(svg);
 }

@@ -1,170 +1,247 @@
-import {
+import streamDeck, {
   action,
   SingletonAction,
   type DidReceiveSettingsEvent,
   type KeyDownEvent,
+  type SendToPluginEvent,
   type WillAppearEvent,
   type WillDisappearEvent
 } from "@elgato/streamdeck";
 
+import { checkAlerts, parseLevel, type AlertState } from "../alerts";
+import { NotFoundError } from "../http";
 import { fetchLogoDataUri } from "../logos";
-import { fetchCryptoQuote, fetchStockQuote } from "../providers";
+import { getQuote, lastQuote, quoteKey, searchAssets, type QuoteRequest } from "../providers";
 import { renderMessage, renderQuote, renderReaction } from "../render";
-import type { Quote, TickerSettings } from "../types";
+import type { AssetType, TickerSettings } from "../types";
 
 const MIN_REFRESH = 15; // seconds — protects free-tier rate limits.
 const MAX_REFRESH = 300; // seconds
-const REACTION_COOLDOWN = 60 * 60 * 1000; // once per hour, per direction, per tile
+const MIN_STALE_AFTER = 2 * 60_000;
+const SETTLE = 700; // ms to wait for the property inspector to stop changing
+
+// Refreshes land on shared clock ticks so crypto tiles batch into one request.
+// The random offset keeps different users from all calling at the same moment.
+const CLOCK_OFFSET = Math.floor(Math.random() * MAX_REFRESH * 1000);
 
 type Target = {
   id: string;
   setImage(img: string): Promise<void>;
   setTitle(title: string): Promise<void>;
+  showAlert(): Promise<void>;
 };
+
+/** One visible tile. Replaced, never mutated, when it reappears or is edited. */
+type Tile = {
+  act: Target;
+  settings: TickerSettings;
+  /** Null until a ticker is set. */
+  request: QuoteRequest | null;
+  interval: number;
+  timer?: NodeJS.Timeout;
+  animating: boolean;
+};
+
+/** Sent by the ticker search box; `id` pairs a reply with its request. */
+type SearchRequest = { event: string; id: number; type: AssetType; query: string };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+function toRequest(settings: TickerSettings): QuoteRequest | null {
+  const ticker = settings.ticker?.trim();
+  return ticker
+    ? {
+        ticker,
+        type: settings.assetType ?? "stock",
+        currency: (settings.currency || "usd").toLowerCase()
+      }
+    : null;
+}
+
 @action({ UUID: "com.skizd.deckedstream.ticker" })
 export class TickerPrice extends SingletonAction<TickerSettings> {
-  /** One refresh timer per visible tile, keyed by action id. */
-  private readonly timers = new Map<string, NodeJS.Timeout>();
-  /** Last reaction times per tile so bouncing levels don't spam. */
-  private readonly lastReaction = new Map<string, { high: number; low: number }>();
-  /** Tiles currently playing a reaction animation (skip refreshes meanwhile). */
-  private readonly animating = new Set<string>();
-  /** Last successful quote per tile, kept so a transient error doesn't blank it. */
-  private readonly lastGood = new Map<string, Quote>();
-  /** Debounce timers so typing a ticker doesn't fire a request per keystroke. */
-  private readonly settle = new Map<string, NodeJS.Timeout>();
+  /** Visible tiles by action id. Async work checks it is still the current one. */
+  private readonly tiles = new Map<string, Tile>();
+  private readonly settling = new Map<string, NodeJS.Timeout>();
+  /** Outlives page flips, so a level crossed off-screen still counts. */
+  private readonly alerts = new Map<string, AlertState>();
 
-  override onWillAppear(ev: WillAppearEvent<TickerSettings>): void | Promise<void> {
-    return this.start(ev.action, ev.payload.settings);
+  override async onWillAppear(ev: WillAppearEvent<TickerSettings>): Promise<void> {
+    if (!ev.action.isKey()) {
+      return;
+    }
+    // The tile draws its own text; clear any title left by an older version.
+    void ev.action.setTitle("");
+    await this.mount(ev.action, ev.payload.settings);
   }
 
   override onWillDisappear(ev: WillDisappearEvent<TickerSettings>): void {
-    this.stop(ev.action.id);
+    this.unmount(ev.action.id);
   }
 
   override onDidReceiveSettings(ev: DidReceiveSettingsEvent<TickerSettings>): void {
-    // Debounce: the PI can fire this on every keystroke; wait for it to settle.
-    const existing = this.settle.get(ev.action.id);
-    if (existing) {
-      clearTimeout(existing);
+    const { action: act } = ev;
+    if (!act.isKey()) {
+      return;
     }
-    this.settle.set(
-      ev.action.id,
-      setTimeout(() => {
-        this.settle.delete(ev.action.id);
-        void this.start(ev.action, ev.payload.settings);
-      }, 700)
+    clearTimeout(this.settling.get(act.id));
+    this.settling.set(
+      act.id,
+      setTimeout(() => void this.mount(act, ev.payload.settings), SETTLE)
     );
   }
 
-  override onKeyDown(ev: KeyDownEvent<TickerSettings>): void | Promise<void> {
-    // Pressing the key forces an immediate refresh.
-    return this.update(ev.action, ev.payload.settings);
-  }
-
-  private async start(act: Target, settings: TickerSettings): Promise<void> {
-    this.stop(act.id);
-    await this.update(act, settings);
-
-    const requested = Number(settings.refresh) || 60;
-    const seconds = Math.min(MAX_REFRESH, Math.max(MIN_REFRESH, requested));
-    const timer = setInterval(() => {
-      void this.update(act, settings);
-    }, seconds * 1000);
-    this.timers.set(act.id, timer);
-  }
-
-  private stop(id: string): void {
-    const timer = this.timers.get(id);
-    if (timer) {
-      clearInterval(timer);
-      this.timers.delete(id);
-    }
-    const settle = this.settle.get(id);
-    if (settle) {
-      clearTimeout(settle);
-      this.settle.delete(id);
+  override async onKeyDown(ev: KeyDownEvent<TickerSettings>): Promise<void> {
+    const tile = this.tiles.get(ev.action.id);
+    if (tile && !(await this.refresh(tile))) {
+      await ev.action.showAlert();
     }
   }
 
-  private async update(act: Target, settings: TickerSettings): Promise<void> {
-    if (this.animating.has(act.id)) {
-      return; // don't stomp a reaction in progress
+  /** Ticker search, typed in the property inspector. */
+  override async onSendToPlugin(ev: SendToPluginEvent<SearchRequest, TickerSettings>): Promise<void> {
+    const msg = ev.payload;
+    if (msg?.event !== "search" || !msg.query) {
+      return;
+    }
+    const reply = { event: "searchResults", id: msg.id };
+    try {
+      const items = await searchAssets(msg.type === "crypto" ? "crypto" : "stock", msg.query);
+      await streamDeck.ui.sendToPropertyInspector({ ...reply, items });
+    } catch (err) {
+      streamDeck.logger.warn(`Search failed: ${err}`);
+      await streamDeck.ui.sendToPropertyInspector({ ...reply, items: [], failed: true });
+    }
+  }
+
+  // ── Lifecycle ─────────────────────────────────────────────────────
+
+  private async mount(act: Target, settings: TickerSettings): Promise<void> {
+    this.unmount(act.id);
+    const seconds = Math.min(MAX_REFRESH, Math.max(MIN_REFRESH, Number(settings.refresh) || 60));
+    const tile: Tile = {
+      act,
+      settings,
+      request: toRequest(settings),
+      interval: seconds * 1000,
+      animating: false
+    };
+    this.tiles.set(act.id, tile);
+
+    // Flipping back to a page shows the known price straight away.
+    if (tile.request && lastQuote(tile.request)) {
+      await this.paint(tile);
+    }
+    await this.tick(tile);
+  }
+
+  private unmount(id: string): void {
+    clearTimeout(this.tiles.get(id)?.timer);
+    clearTimeout(this.settling.get(id));
+    this.tiles.delete(id);
+    this.settling.delete(id);
+  }
+
+  private isCurrent(tile: Tile): boolean {
+    return this.tiles.get(tile.act.id) === tile;
+  }
+
+  private async tick(tile: Tile): Promise<void> {
+    await this.refresh(tile);
+    if (this.isCurrent(tile)) {
+      const wait = tile.interval - ((Date.now() + CLOCK_OFFSET) % tile.interval);
+      tile.timer = setTimeout(() => void this.tick(tile), wait);
+    }
+  }
+
+  // ── Drawing ───────────────────────────────────────────────────────
+
+  /** Fetch and redraw. Never throws; resolves to whether the fetch succeeded. */
+  private async refresh(tile: Tile): Promise<boolean> {
+    if (!tile.request) {
+      await tile.act.setImage(renderMessage("Set ticker", "Open settings →"));
+      return true;
     }
 
-    const ticker = settings.ticker?.trim();
-    const assetType = settings.assetType ?? "stock";
-    const currency = (settings.currency || "usd").toLowerCase();
-    const wantSpark = !!settings.sparkline;
+    try {
+      const quote = await getQuote(tile.request);
+      await this.paint(tile);
+      await this.alert(tile, quote.price);
+      return true;
+    } catch (err) {
+      streamDeck.logger.warn(`${quoteKey(tile.request)} failed: ${err}`);
+      if (lastQuote(tile.request)) {
+        await this.paint(tile);
+      } else if (this.isCurrent(tile)) {
+        await tile.act.setImage(
+          err instanceof NotFoundError
+            ? renderMessage("Not found", tile.request.ticker)
+            : renderMessage("No data yet", "Retrying soon")
+        );
+      }
+      return false;
+    }
+  }
 
-    if (!ticker) {
-      await act.setTitle("");
-      await act.setImage(renderMessage("Set ticker", "Open settings →"));
+  /** Draw the last known quote, marked with its age once it is out of date. */
+  private async paint(tile: Tile): Promise<void> {
+    const last = tile.request && lastQuote(tile.request);
+    if (!last) {
+      return;
+    }
+    const { settings, act } = tile;
+    const { quote } = last;
+    const logo =
+      settings.showLogo && quote.logoUrl ? await fetchLogoDataUri(quote.logoUrl) : null;
+    if (!this.isCurrent(tile) || tile.animating) {
       return;
     }
 
-    try {
-      const quote =
-        assetType === "stock"
-          ? await fetchStockQuote(ticker, wantSpark)
-          : await fetchCryptoQuote(ticker, currency, wantSpark);
+    const age = Date.now() - last.at;
+    const stale = age > Math.max(MIN_STALE_AFTER, tile.interval * 2);
+    await act.setImage(
+      renderQuote(settings.displayName?.trim() || quote.symbol, quote, {
+        sparkline: settings.sparkline,
+        logo,
+        staleFor: stale ? age : undefined
+      })
+    );
+  }
 
-      this.lastGood.set(act.id, quote);
-      const label = settings.displayName?.trim() || quote.symbol;
-      const logo =
-        settings.showLogo && quote.logoUrl ? await fetchLogoDataUri(quote.logoUrl) : null;
-      await act.setTitle("");
-      await act.setImage(renderQuote(label, quote, quote.currency, { sparkline: wantSpark, logo }));
+  private async alert(tile: Tile, price: number): Promise<void> {
+    if (!this.isCurrent(tile) || !tile.request) {
+      return;
+    }
+    const { act, settings } = tile;
+    const high = parseLevel(settings.highLevel);
+    const low = parseLevel(settings.lowLevel);
+    const watching = [quoteKey(tile.request), high, low].join("|");
+    const { state, fire } = checkAlerts(
+      this.alerts.get(act.id),
+      watching,
+      price,
+      high,
+      low,
+      Date.now()
+    );
+    this.alerts.set(act.id, state);
 
-      await this.maybeReact(act, settings, quote.price, label);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Error";
-      // Keep showing the last good price through transient errors (e.g. 429s);
-      // only surface an error if we've never had a value for this tile.
-      if (this.lastGood.has(act.id)) {
-        return;
-      }
-      await act.setImage(renderMessage("Error", msg.slice(0, 18)));
-      await act.setTitle(msg.slice(0, 40));
+    if (fire && !tile.animating) {
+      await this.playReaction(tile, fire === "high" ? "fireworks" : "nuke");
     }
   }
 
-  /** Fire a fireworks/nuke reaction when a level is crossed (≤ once/hour each). */
-  private async maybeReact(
-    act: Target,
-    settings: TickerSettings,
-    price: number,
-    label: string
-  ): Promise<void> {
-    const high = Number(settings.highLevel);
-    const low = Number(settings.lowLevel);
-    const now = Date.now();
-    const last = this.lastReaction.get(act.id) ?? { high: 0, low: 0 };
-
-    if (Number.isFinite(high) && high > 0 && price >= high && now - last.high > REACTION_COOLDOWN) {
-      this.lastReaction.set(act.id, { ...last, high: now });
-      await this.playReaction(act, "fireworks", label);
-    } else if (Number.isFinite(low) && low > 0 && price <= low && now - last.low > REACTION_COOLDOWN) {
-      this.lastReaction.set(act.id, { ...last, low: now });
-      await this.playReaction(act, "nuke", label);
-    }
-  }
-
-  private async playReaction(act: Target, kind: "fireworks" | "nuke", label: string): Promise<void> {
-    this.animating.add(act.id);
+  private async playReaction(tile: Tile, kind: "fireworks" | "nuke"): Promise<void> {
+    const label = tile.settings.displayName?.trim() || lastQuote(tile.request!)!.quote.symbol;
+    tile.animating = true;
     try {
-      await act.setTitle("");
-      for (let cycle = 0; cycle < 2; cycle++) {
-        for (let f = 0; f < 6; f++) {
-          await act.setImage(renderReaction(kind, f, label));
-          await sleep(120);
-        }
+      for (let i = 0; i < 12 && this.isCurrent(tile); i++) {
+        await tile.act.setImage(renderReaction(kind, i % 6, label));
+        await sleep(120);
       }
     } finally {
-      this.animating.delete(act.id);
+      tile.animating = false;
     }
+    await this.paint(tile);
   }
 }
