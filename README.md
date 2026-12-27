@@ -82,6 +82,7 @@ com.skizd.deckedstream.sdPlugin/
   imgs/                     plugin + action icons (the rocket-O logo)
   bin/plugin.js            bundled output (git-ignored)
 scripts/gen-icons.mjs      generates the icon PNGs from assets/logo.png
+scripts/gen-listing.mjs    generates the Marketplace images in marketplace/
 test/                      unit tests
 ```
 
