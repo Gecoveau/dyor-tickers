@@ -59,24 +59,24 @@ function charEm(c: string): number {
   if (/[A-Z]/.test(c)) return 0.72;
   return 0.62;
 }
-function measureEm(text: string): number {
+export function measureEm(text: string): number {
   let w = 0;
   for (const c of text) w += charEm(c);
   return w || 1;
 }
 /** Largest font size (≤ base, ≥ min) that fits `text` within `maxWidth` px. */
-function fitFont(text: string, maxWidth: number, base: number, min: number): number {
+export function fitFont(text: string, maxWidth: number, base: number, min: number): number {
   return Math.max(min, Math.min(base, maxWidth / measureEm(text)));
 }
 
-function escapeXml(s: string): string {
+export function escapeXml(s: string): string {
   return s.replace(/[<>&'"]/g, (c) =>
     c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === "&" ? "&amp;" : c === "'" ? "&apos;" : "&quot;"
   );
 }
 
 /** Base64 data URI — the format Stream Deck reliably accepts for setImage. */
-function svgToDataUri(svg: string): string {
+export function svgToDataUri(svg: string): string {
   return `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}`;
 }
 
@@ -129,6 +129,13 @@ type RenderOpts = {
 
 /** Build a 144x144 SVG data URI for a live quote. */
 export function renderQuote(label: string, quote: Quote, opts: RenderOpts = {}): string {
+  return svgToDataUri(`<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144">
+  ${drawQuote(label, quote, opts)}
+</svg>`);
+}
+
+/** The tile's contents, without the surrounding <svg>. */
+export function drawQuote(label: string, quote: Quote, opts: RenderOpts = {}): string {
   const stale = opts.staleFor !== undefined;
   const hasChange = quote.changePct !== null;
   const live = hasChange && !stale;
@@ -192,16 +199,12 @@ export function renderQuote(label: string, quote: Quote, opts: RenderOpts = {}):
   <image href="${opts.logo}" x="${(left + textW + gap).toFixed(1)}" y="${logoY.toFixed(1)}" width="${logoSize}" height="${logoSize}" preserveAspectRatio="xMidYMid meet"/>`;
   })();
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144">
-  <rect width="144" height="144" fill="${BG}"/>
+  return `<rect width="144" height="144" fill="${BG}"/>
   ${fade}
   ${symbolRow}
   <text x="72" y="${L.price.y}" font-family="Arial, sans-serif" font-size="${priceSize.toFixed(1)}" font-weight="700" fill="#ffffff" text-anchor="middle">${escapeXml(priceStr)}</text>
   <text x="72" y="${L.chg.y}" font-family="Arial, sans-serif" font-size="${L.chg.s}" font-weight="800" fill="${accent}" text-anchor="middle">${escapeXml(changeText)}</text>
-  ${spark}
-</svg>`;
-
-  return svgToDataUri(svg);
+  ${spark}`;
 }
 
 /** Build a 144x144 SVG data URI for an error / not-configured state. */
@@ -212,52 +215,4 @@ export function renderMessage(title: string, subtitle: string): string {
   <text x="72" y="96" font-family="Arial, sans-serif" font-size="${fitFont(subtitle, 132, 17, 10).toFixed(1)}" fill="#c7c7cc" text-anchor="middle">${escapeXml(subtitle)}</text>
 </svg>`;
   return svgToDataUri(svg);
-}
-
-// ── Threshold reactions ─────────────────────────────────────────────
-
-/** One animation frame for a fireworks (high) or nuke (low) reaction. */
-export function renderReaction(kind: "fireworks" | "nuke", frame: number, label: string): string {
-  const inner = kind === "fireworks" ? fireworksFrame(frame) : nukeFrame(frame);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144">
-  <rect width="144" height="144" fill="${BG}"/>
-  ${inner}
-  <text x="72" y="134" font-family="Arial, sans-serif" font-size="15" font-weight="800" fill="#ffffff" text-anchor="middle">${escapeXml(label)}</text>
-</svg>`;
-  return svgToDataUri(svg);
-}
-
-const BURST_COLORS = ["#FFD60A", "#00E676", "#00E5FF", "#FF6BD6", "#FFFFFF"];
-
-function burst(cx: number, cy: number, r: number, rays: number, color: string, seed = 0): string {
-  let out = "";
-  for (let i = 0; i < rays; i++) {
-    const a = (i / rays) * Math.PI * 2 + seed;
-    const x2 = cx + Math.cos(a) * r;
-    const y2 = cy + Math.sin(a) * r;
-    out += `<line x1="${cx}" y1="${cy}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${color}" stroke-width="2" stroke-linecap="round" opacity="0.9"/>`;
-    out += `<circle cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="2.4" fill="${color}"/>`;
-  }
-  return out;
-}
-
-function fireworksFrame(frame: number): string {
-  const r = 10 + frame * 8; // expands over time
-  const fade = Math.max(0.25, 1 - frame * 0.14);
-  return `<g opacity="${fade.toFixed(2)}">
-    ${burst(46, 52, r, 10, BURST_COLORS[frame % BURST_COLORS.length], 0.2)}
-    ${burst(100, 44, r * 0.8, 9, BURST_COLORS[(frame + 2) % BURST_COLORS.length], 0.6)}
-    ${burst(74, 78, r * 0.6, 8, BURST_COLORS[(frame + 4) % BURST_COLORS.length], 1.1)}
-  </g>`;
-}
-
-function nukeFrame(frame: number): string {
-  const ring = 8 + frame * 12; // shockwave grows
-  const core = Math.max(4, 26 - frame * 3);
-  return `<g>
-    <circle cx="72" cy="60" r="${ring}" fill="none" stroke="#FF6B00" stroke-width="3" opacity="${Math.max(0, 0.9 - frame * 0.15).toFixed(2)}"/>
-    <circle cx="72" cy="60" r="${(core + 10).toFixed(1)}" fill="#FF3B00" opacity="0.5"/>
-    <circle cx="72" cy="60" r="${core.toFixed(1)}" fill="#FFD60A" opacity="0.95"/>
-    <circle cx="72" cy="60" r="${(core * 0.5).toFixed(1)}" fill="#FFFFFF" opacity="0.9"/>
-  </g>`;
 }

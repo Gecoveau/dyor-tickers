@@ -1,4 +1,5 @@
-// Ticker search. Lookups run in the plugin, which isn't bound by browser CORS.
+// Ticker search and alert previews. Lookups run in the plugin, which isn't bound
+// by browser CORS.
 (() => {
   const { streamDeckClient, useSettings } = window.SDPIComponents;
   const byId = (id) => document.getElementById(id);
@@ -24,9 +25,9 @@
     0
   );
 
-  function say(text) {
-    hint.textContent = text;
-    hint.hidden = !text;
+  function say(text, where = hint) {
+    where.textContent = text;
+    where.hidden = !text;
   }
 
   function close() {
@@ -121,7 +122,21 @@
 
   input.addEventListener("blur", () => commit(input.value.trim()));
 
+  for (const button of document.querySelectorAll("[data-preview]")) {
+    button.addEventListener("click", () => {
+      say("", byId("alert-hint"));
+      streamDeckClient.send("sendToPlugin", {
+        event: "preview",
+        direction: button.dataset.preview,
+        level: button.previousElementSibling.value ?? ""
+      });
+    });
+  }
+
   streamDeckClient.sendToPropertyInspector.subscribe(({ payload }) => {
+    if (payload?.event === "previewUnavailable") {
+      say("Pick a ticker first, then preview.", byId("alert-hint"));
+    }
     if (payload?.event !== "searchResults" || payload.id !== request) return;
     show(payload.items);
     if (payload.failed) say("Search is busy. Try again in a minute.");

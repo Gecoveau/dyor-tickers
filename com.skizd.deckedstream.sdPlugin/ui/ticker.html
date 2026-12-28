@@ -62,11 +62,18 @@
     </sdpi-item>
 
     <sdpi-item label="Alert above 🎆">
-      <sdpi-textfield setting="highLevel" placeholder="Price, e.g. 250"></sdpi-textfield>
+      <div class="alert">
+        <sdpi-textfield setting="highLevel" placeholder="Price, e.g. 250"></sdpi-textfield>
+        <button type="button" data-preview="high" aria-label="Preview the alert above animation">Preview</button>
+      </div>
     </sdpi-item>
 
-    <sdpi-item label="Alert below 💥">
-      <sdpi-textfield setting="lowLevel" placeholder="Price, e.g. 180"></sdpi-textfield>
+    <sdpi-item label="Alert below 🔥">
+      <div class="alert">
+        <sdpi-textfield setting="lowLevel" placeholder="Price, e.g. 180"></sdpi-textfield>
+        <button type="button" data-preview="low" aria-label="Preview the alert below animation">Preview</button>
+      </div>
+      <div id="alert-hint" class="hint" aria-live="polite" hidden></div>
     </sdpi-item>
 
     <details>

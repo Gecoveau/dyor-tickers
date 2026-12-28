@@ -18,7 +18,7 @@ export type TickerSettings = {
   showLogo?: boolean;
   /** Price that sets off fireworks when crossed upwards. */
   highLevel?: number | string;
-  /** Price that sets off a nuke when crossed downwards. */
+  /** Price that sets the tile on fire when crossed downwards. */
   lowLevel?: number | string;
 };
 

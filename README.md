@@ -1,7 +1,7 @@
 # DYOR Tickers
 
 [![Elgato Marketplace](assets/buttons/marketplace.svg)](https://marketplace.elgato.com/)
-[![Plugin version 0.2.0](assets/buttons/version.svg)](com.skizd.deckedstream.sdPlugin/manifest.json)
+[![Plugin version 0.3.0](assets/buttons/version.svg)](com.skizd.deckedstream.sdPlugin/manifest.json)
 [![MIT license](assets/buttons/license.svg)](LICENSE)
 [![Stream Deck 6.9+](assets/buttons/stream-deck.svg)](https://www.elgato.com/stream-deck)
 [![Buy me a coffee](assets/buttons/coffee.svg)](https://www.buymeacoffee.com/gecoveau)
@@ -30,7 +30,10 @@ The property inspector (the settings panel in the Stream Deck app) has:
 | **Show logo** | Show the asset's logo next to the ticker. |
 | **Show mini chart** | Last 24 hours for crypto, latest session for stocks, with a dashed line where the % change is measured from. |
 | **Alert above 🎆** | Plays fireworks when the price crosses up through this level (≤ once/hour). |
-| **Alert below 💥** | Plays a "nuke" when the price crosses down through this level (≤ once/hour). |
+| **Alert below 🔥** | Burns the tile to ash when the price crosses down through this level (≤ once/hour). |
+
+**Preview** next to each alert plays its animation on the key right away, without
+affecting the real alert.
 
 Press a key any time to force an immediate refresh. Quotes are briefly cached so
 multiple tiles of the same asset — and rapid refreshes — share one network call.
@@ -52,7 +55,7 @@ If a price can't be updated, the tile turns grey and shows how old it is.
   in one currency batch into a single CoinGecko request. After a `429`, every
   CoinGecko call pauses until the limit clears and tiles keep their last price.
 - **Reaction animations.** Crossing a high/low alert level plays a short
-  fireworks 🎆 or "nuke" 💥 sequence, throttled to once per hour per direction.
+  fireworks 🎆 or burning 🔥 sequence, throttled to once per hour per direction.
 
 ### Build from source
 
@@ -73,6 +76,10 @@ src/
   yahoo.ts, coingecko.ts   keyless fetchers (CoinGecko requests are batched)
   http.ts                  JSON fetch with timeout + error types
   alerts.ts                price-level crossing rules
+  reactions.ts             fireworks + burning tile alert animations
+  fireworks.ts             falling-pixel fireworks simulation
+  fire.ts                  pixel flames for the burning tile
+  pixels.ts, png.ts        shared pixel grid, glow and image encoding
   render.ts                SVG tile renderer (price, change, sparkline, alerts)
   logos.ts                 fetches + caches asset logos as data URIs
   types.ts                 settings + quote types

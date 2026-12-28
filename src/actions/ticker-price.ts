@@ -12,8 +12,9 @@ import { checkAlerts, parseLevel, type AlertState } from "../alerts";
 import { NotFoundError } from "../http";
 import { fetchLogoDataUri } from "../logos";
 import { getQuote, lastQuote, quoteKey, searchAssets, type QuoteRequest } from "../providers";
-import { renderMessage, renderQuote, renderReaction } from "../render";
-import type { AssetType, TickerSettings } from "../types";
+import { FRAME_MS, FRAMES, renderReaction, type Crossing, type ReactionKind } from "../reactions";
+import { drawQuote, formatPrice, renderMessage, renderQuote } from "../render";
+import type { AssetType, Quote, TickerSettings } from "../types";
 
 const MIN_REFRESH = 15; // seconds — protects free-tier rate limits.
 const MAX_REFRESH = 300; // seconds
@@ -39,11 +40,16 @@ type Tile = {
   request: QuoteRequest | null;
   interval: number;
   timer?: NodeJS.Timeout;
-  animating: boolean;
+  /** Set while an alert animation runs; resolves when it ends. */
+  playing?: Promise<void>;
 };
 
-/** Sent by the ticker search box; `id` pairs a reply with its request. */
-type SearchRequest = { event: string; id: number; type: AssetType; query: string };
+/** Messages from the property inspector. A search's `id` pairs it with its reply. */
+type PanelMessage =
+  | { event: "search"; id: number; type: AssetType; query: string }
+  | { event: "preview"; direction: Direction; level: string };
+
+type Direction = "high" | "low";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -57,6 +63,9 @@ function toRequest(settings: TickerSettings): QuoteRequest | null {
       }
     : null;
 }
+
+const labelFor = (tile: Tile, quote: Quote) =>
+  tile.settings.displayName?.trim() || quote.symbol;
 
 @action({ UUID: "com.skizd.deckedstream.ticker" })
 export class TickerPrice extends SingletonAction<TickerSettings> {
@@ -87,7 +96,13 @@ export class TickerPrice extends SingletonAction<TickerSettings> {
     clearTimeout(this.settling.get(act.id));
     this.settling.set(
       act.id,
-      setTimeout(() => void this.mount(act, ev.payload.settings), SETTLE)
+      setTimeout(async () => {
+        // Typing a level and previewing it straight away shouldn't cut it short.
+        await this.tiles.get(act.id)?.playing;
+        if (this.tiles.has(act.id)) {
+          await this.mount(act, ev.payload.settings);
+        }
+      }, SETTLE)
     );
   }
 
@@ -98,12 +113,15 @@ export class TickerPrice extends SingletonAction<TickerSettings> {
     }
   }
 
-  /** Ticker search, typed in the property inspector. */
-  override async onSendToPlugin(ev: SendToPluginEvent<SearchRequest, TickerSettings>): Promise<void> {
-    const msg = ev.payload;
-    if (msg?.event !== "search" || !msg.query) {
-      return;
+  override async onSendToPlugin(ev: SendToPluginEvent<PanelMessage, TickerSettings>): Promise<void> {
+    if (ev.payload?.event === "search") {
+      await this.search(ev.payload);
+    } else if (ev.payload?.event === "preview") {
+      await this.preview(ev.action.id, ev.payload);
     }
+  }
+
+  private async search(msg: PanelMessage & { event: "search" }): Promise<void> {
     const reply = { event: "searchResults", id: msg.id };
     try {
       const items = await searchAssets(msg.type === "crypto" ? "crypto" : "stock", msg.query);
@@ -111,6 +129,17 @@ export class TickerPrice extends SingletonAction<TickerSettings> {
     } catch (err) {
       streamDeck.logger.warn(`Search failed: ${err}`);
       await streamDeck.ui.sendToPropertyInspector({ ...reply, items: [], failed: true });
+    }
+  }
+
+  /** Play an alert on demand, leaving the real alert and its cooldown alone. */
+  private async preview(id: string, msg: PanelMessage & { event: "preview" }): Promise<void> {
+    const tile = this.tiles.get(id);
+    const last = tile?.request && lastQuote(tile.request);
+    if (!tile || !last) {
+      await streamDeck.ui.sendToPropertyInspector({ event: "previewUnavailable" });
+    } else if (!tile.playing) {
+      await this.play(tile, msg.direction, parseLevel(msg.level) ?? last.quote.price);
     }
   }
 
@@ -123,8 +152,7 @@ export class TickerPrice extends SingletonAction<TickerSettings> {
       act,
       settings,
       request: toRequest(settings),
-      interval: seconds * 1000,
-      animating: false
+      interval: seconds * 1000
     };
     this.tiles.set(act.id, tile);
 
@@ -193,14 +221,14 @@ export class TickerPrice extends SingletonAction<TickerSettings> {
     const { quote } = last;
     const logo =
       settings.showLogo && quote.logoUrl ? await fetchLogoDataUri(quote.logoUrl) : null;
-    if (!this.isCurrent(tile) || tile.animating) {
+    if (!this.isCurrent(tile) || tile.playing) {
       return;
     }
 
     const age = Date.now() - last.at;
     const stale = age > Math.max(MIN_STALE_AFTER, tile.interval * 2);
     await act.setImage(
-      renderQuote(settings.displayName?.trim() || quote.symbol, quote, {
+      renderQuote(labelFor(tile, quote), quote, {
         sparkline: settings.sparkline,
         logo,
         staleFor: stale ? age : undefined
@@ -226,22 +254,37 @@ export class TickerPrice extends SingletonAction<TickerSettings> {
     );
     this.alerts.set(act.id, state);
 
-    if (fire && !tile.animating) {
-      await this.playReaction(tile, fire === "high" ? "fireworks" : "nuke");
+    if (fire && !tile.playing) {
+      await this.play(tile, fire, (fire === "high" ? high : low) as number);
     }
   }
 
-  private async playReaction(tile: Tile, kind: "fireworks" | "nuke"): Promise<void> {
-    const label = tile.settings.displayName?.trim() || lastQuote(tile.request!)!.quote.symbol;
-    tile.animating = true;
+  /** Run the animation for crossing `price`, then bring the live tile back. */
+  private async play(tile: Tile, direction: Direction, price: number): Promise<void> {
+    const { quote } = lastQuote(tile.request!)!;
+    const label = labelFor(tile, quote);
+    const crossing = { label, level: formatPrice(price, quote.currency) };
+    // No logo here: it would be re-sent with every frame.
+    const drawing = drawQuote(label, quote, { sparkline: tile.settings.sparkline });
+
+    tile.playing = this.animate(tile, direction === "high" ? "fireworks" : "burn", crossing, drawing);
     try {
-      for (let i = 0; i < 12 && this.isCurrent(tile); i++) {
-        await tile.act.setImage(renderReaction(kind, i % 6, label));
-        await sleep(120);
-      }
+      await tile.playing;
     } finally {
-      tile.animating = false;
+      tile.playing = undefined;
     }
     await this.paint(tile);
+  }
+
+  private async animate(
+    tile: Tile,
+    kind: ReactionKind,
+    crossing: Crossing,
+    drawing: string
+  ): Promise<void> {
+    for (let i = 0; i < FRAMES[kind] && this.isCurrent(tile); i++) {
+      await tile.act.setImage(renderReaction(kind, i, crossing, drawing));
+      await sleep(FRAME_MS);
+    }
   }
 }

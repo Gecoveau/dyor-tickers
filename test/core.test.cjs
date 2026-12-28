@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { checkAlerts, parseLevel } = require("../.test-build/alerts.js");
 const { formatAge, formatPrice } = require("../.test-build/render.js");
+const { pngDataUri } = require("../.test-build/png.js");
 const { getQuote } = require("../.test-build/providers.js");
 
 /** Answer fetches from a handler and record the URLs requested. */
@@ -81,4 +82,11 @@ test("coins requested together share one call", async (t) => {
   await Promise.all([coin("bitcoin"), coin("ethereum"), coin("solana"), coin("bitcoin")]);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].searchParams.get("ids"), "bitcoin,ethereum,solana");
+});
+
+test("generated PNGs have valid checksums", () => {
+  const png = Buffer.from(pngDataUri(2, 1, new Uint8Array(8).fill(200)).split(",")[1], "base64");
+  // The IEND chunk is empty, so its bytes are the same in every valid PNG.
+  assert.equal(png.subarray(-12).toString("hex"), "0000000049454e44ae426082");
+  assert.equal(png.readUInt32BE(29), require("node:zlib").crc32(png.subarray(12, 29)));
 });

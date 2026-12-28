@@ -7,7 +7,8 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { getQuote } = require("../.test-build/providers.js");
 const { fetchLogoDataUri } = require("../.test-build/logos.js");
-const { renderQuote, renderReaction } = require("../.test-build/render.js");
+const { drawQuote, renderQuote } = require("../.test-build/render.js");
+const { renderReaction } = require("../.test-build/reactions.js");
 
 const W = 1920;
 const H = 960;
@@ -143,8 +144,8 @@ save(
 );
 
 const cards = [
-  [raster(renderReaction("fireworks", 3, "NVDA")), "Crosses above", "Fireworks"],
-  [raster(renderReaction("nuke", 3, "NVDA")), "Crosses below", "Meltdown"],
+  [raster(renderReaction("fireworks", 14, { label: "NVDA", level: "$150" })), "Crosses above", "Fireworks"],
+  [raster(renderReaction("burn", 18, { label: "NVDA", level: "$120" }, drawQuote("NVDA", await getQuote({ type: "stock", ticker: "NVDA", currency: "usd" }), chart))), "Crosses below", "Burns to ash"],
   [await tile("stock", "NVDA", { sparkline: true, staleFor: 12 * 60_000 }), "Can&#8217;t update", "Shows how old the price is"]
 ];
 save(

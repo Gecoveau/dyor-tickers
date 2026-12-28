@@ -4,3 +4,4 @@ com.skizd.deckedstream.sdPlugin/bin/
 .DS_Store
 logs/
 .test-build/
+dist/
