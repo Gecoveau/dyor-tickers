@@ -131,21 +131,26 @@ const X = (W - S) / 2;
 const Y = 260;
 const px = (v) => X + (v / 144) * S;
 const py = (v) => Y + (v / 144) * S;
+// The chart moves with the day's prices, so point at where it was drawn.
+const nvdaQuote = await getQuote({ type: "stock", ticker: "NVDA", currency: "usd" });
+const nvdaSvg = drawQuote("NVDA", nvdaQuote, chart);
+const baselineY = Number(/<line [^>]*y1="([\d.]+)"/.exec(nvdaSvg)[1]);
+const chartY = Number(/<polyline points="[\d.]+,([\d.]+)/.exec(nvdaSvg)[1]);
 save(
   "gallery-3-tile",
   `${text(W / 2, 140, 76, "Everything on one key", { anchor: "middle" })}
   ${key(X, Y, S, nvda)}
   ${callout("left", 330, px(20), py(22), "Ticker", "or your own label")}
   ${callout("left", 500, px(16), py(58), "Live price", "refreshes on its own")}
-  ${callout("left", 740, px(9), py(128), "Mini chart", "last 24h or session")}
+  ${callout("left", 740, px(9), py(chartY), "Mini chart", "last 24h or session")}
   ${callout("right", 330, px(125), py(22), "Logo", "stocks and coins")}
   ${callout("right", 500, px(116), py(88), "Change", "green up, red down")}
-  ${callout("right", 740, px(135), py(133), "Baseline", "where the % starts")}`
+  ${callout("right", 740, px(135), py(baselineY), "Baseline", "where the % starts")}`
 );
 
 const cards = [
   [raster(renderReaction("fireworks", 14, { label: "NVDA", level: "$150" })), "Crosses above", "Fireworks"],
-  [raster(renderReaction("burn", 18, { label: "NVDA", level: "$120" }, drawQuote("NVDA", await getQuote({ type: "stock", ticker: "NVDA", currency: "usd" }), chart))), "Crosses below", "Burns to ash"],
+  [raster(renderReaction("burn", 18, { label: "NVDA", level: "$120" }, nvdaSvg)), "Crosses below", "Burns to ash"],
   [await tile("stock", "NVDA", { sparkline: true, staleFor: 12 * 60_000 }), "Can&#8217;t update", "Shows how old the price is"]
 ];
 save(
